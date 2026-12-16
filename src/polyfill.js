@@ -7,6 +7,7 @@ import { fakeConsole } from '@/utils/console';
 import { getRcTiming } from '@/utils/resources';
 import { ERRORTYPES } from '@/constants/error';
 import { proxyLink } from './utils/url';
+import { serializeRequestBody, normalizeHeaders } from '@/utils/network/curl';
 
 const { trigger: emit } = emitter;
 const proxyConsole = () => {
@@ -59,6 +60,16 @@ const proxyAjax = () => {
       const curAjaxUrl = curTarget.mdebugAjaxURL;
       const curAajxSendTime = curTarget.mdebugAjaxSendTime || ajaxSendTime;
       const headers = event.headers || {};
+      const requestFields = {
+        method: (curTarget && curTarget.mdebugMethod) || 'GET',
+        requestHeaders: (curTarget && curTarget.mdebugRequestHeaders) || {},
+      };
+      if (curTarget && curTarget.mdebugRequestBody !== undefined) {
+        requestFields.requestBody = curTarget.mdebugRequestBody;
+      }
+      if (curTarget && curTarget.mdebugRequestBodyType) {
+        requestFields.requestBodyType = curTarget.mdebugRequestBodyType;
+      }
       let currentStatus = '';
       let cgiurl = '';
       if (curTarget) {
@@ -67,7 +78,7 @@ const proxyAjax = () => {
       }
       const curResponseText = getResonse(curTarget);
       if (String(isErrFlag) === 'timeout') {
-        emit('network', {
+        emit('network', Object.assign({
           name: cgiurl,
           delay: Math.round(Math.max(ajaxResponseTime - curAajxSendTime, 0)),
           httpcode: 'timeout',
@@ -76,7 +87,7 @@ const proxyAjax = () => {
           response: curResponseText,
           initiatorType: 'xhr',
           type: 'xhr',
-        });
+        }, requestFields));
         emit('console', {
           type: 'error',
           value: [
@@ -100,7 +111,7 @@ const proxyAjax = () => {
         return;
       }
       try {
-        emit('network', {
+        emit('network', Object.assign({
           name: cgiurl,
           delay: Math.round(Math.max(ajaxResponseTime - curAajxSendTime, 0)),
           httpcode: currentStatus,
@@ -109,7 +120,7 @@ const proxyAjax = () => {
           response: curResponseText,
           initiatorType: 'xhr',
           type: 'xhr',
-        });
+        }, requestFields));
       } catch (err) {
         console.warn(err);
       }
@@ -141,16 +152,34 @@ const proxyAjax = () => {
   };
   fakeAjax.send = XMLHttpRequest.prototype.send;
   fakeAjax.open = XMLHttpRequest.prototype.open;
+  fakeAjax.setRequestHeader = XMLHttpRequest.prototype.setRequestHeader;
   XMLHttpRequest.prototype.open = function(method, url, boolean = true) {
     // proxy url
     const proxyUrl = proxyLink(url);
     fakeAjax.open.apply(this, [method, proxyUrl || url, boolean]);
     this.mdebugAjaxURL = proxyUrl || url;
+    this.mdebugMethod = String(method || 'GET').toUpperCase();
+    this.mdebugRequestHeaders = {};
+  };
+  XMLHttpRequest.prototype.setRequestHeader = function(name, value) {
+    if (!this.mdebugRequestHeaders) {
+      this.mdebugRequestHeaders = {};
+    }
+    const headerName = String(name);
+    const headerValue = String(value);
+    this.mdebugRequestHeaders[headerName] =
+      this.mdebugRequestHeaders[headerName] !== undefined
+        ? `${this.mdebugRequestHeaders[headerName]}, ${headerValue}`
+        : headerValue;
+    return fakeAjax.setRequestHeader.apply(this, arguments);
   };
   XMLHttpRequest.prototype.send = function(data) {
     ajaxStartTime = new Date().getTime();
     ajaxSendTime = new Date().getTime();
     this.mdebugAjaxSendTime = ajaxSendTime;
+    const { body: requestBody, bodyType: requestBodyType } = serializeRequestBody(data);
+    this.mdebugRequestBody = requestBody;
+    this.mdebugRequestBodyType = requestBodyType;
     const { onloadend, ontimeout } = this;
     this.onloadend = function(event) {
       const headerMap = getAjaxHeaders(this);
@@ -179,16 +208,30 @@ const proxyFetch = () => {
     const fetchBeginTime = new Date().getTime();
     let fetchEndTime = fetchBeginTime;
     // proxy url
-    const [cgiurl] = rest;
+    const [cgiurl, fetchInit] = rest;
     const proxyUrl = proxyLink(cgiurl);
     const options = [proxyUrl, ...rest.slice(1)];
+    const init = fetchInit || {};
+    const requestFields = {
+      method: String(
+        init.method || (cgiurl && typeof cgiurl === 'object' && cgiurl.method) || 'GET',
+      ).toUpperCase(),
+      requestHeaders: normalizeHeaders(init.headers),
+    };
+    const { body: requestBody, bodyType: requestBodyType } = serializeRequestBody(init.body);
+    if (requestBody !== undefined) {
+      requestFields.requestBody = requestBody;
+    }
+    if (requestBodyType) {
+      requestFields.requestBodyType = requestBodyType;
+    }
     return nativeFetch(...options)
       .then(res => {
         fetchEndTime = new Date().getTime();
         const headers = getFetchHeaders(res);
         // HTTP响应状态码非 2xx
         if (!res.ok && res.url !== '') {
-          emit('network', {
+          emit('network', Object.assign({
             name: options[0],
             delay: Math.round(Math.max(fetchEndTime - fetchBeginTime, 0)),
             httpcode: res.status,
@@ -197,7 +240,7 @@ const proxyFetch = () => {
             response: '',
             type: 'fetch',
             initiatorType: 'fetch',
-          });
+          }, requestFields));
           emit('console', {
             type: 'error',
             value: [
@@ -231,7 +274,7 @@ const proxyFetch = () => {
               .json()
               .then(respCurResult => {
                 try {
-                  emit('network', {
+                  emit('network', Object.assign({
                     name: rest[0],
                     delay: Math.round(Math.max(fetchEndTime - fetchBeginTime, 0)),
                     httpcode: res.status,
@@ -240,7 +283,7 @@ const proxyFetch = () => {
                     response: respCurResult,
                     type: 'fetch',
                     initiatorType: 'fetch',
-                  });
+                  }, requestFields));
                 } catch (err) {
                   console.warn(err);
                 }

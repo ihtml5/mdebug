@@ -60,6 +60,20 @@ div.mdebugNetWorkFixed {
     align-items: center;
     transition: all ease-in 0.3s;
 }
+.mdebugNetWorkDetailActions {
+    display: flex;
+    justify-content: flex-end;
+    padding: 0 5px 5px;
+}
+.mdebugCopyCurlBtn {
+    font-size: 12px;
+    color: rgb(40, 131, 233);
+    background-color: #fff;
+    border: 1px solid rgb(40, 131, 233);
+    border-radius: 2px;
+    padding: 2px 8px;
+    cursor: pointer;
+}
 .mdebugNetWorkDataDetail {
     padding: 10px 5px;
 }
