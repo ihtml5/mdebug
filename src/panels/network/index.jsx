@@ -7,6 +7,7 @@ import MdebugPrinter from '@/components/printer';
 import { change } from '@/utils/console';
 import { fixLink } from '@/utils/url';
 import { jsonParse } from '@/utils';
+import { buildCurlCommand } from '@/utils/network/curl';
 import { Inspector } from 'react-inspector';
 
 const { on, off } = emitter;
@@ -18,6 +19,7 @@ class NetWork extends PureComponent {
       tabName: 'all',
       network: [...networkLog],
       loading: true,
+      copiedIndex: null,
     };
     this.updateLog = this.updateLog.bind(this);
   }
@@ -36,6 +38,7 @@ class NetWork extends PureComponent {
   }
   componentWillUnmount() {
     off(this.updateLog);
+    clearTimeout(this.copyTimer);
   }
   stringify(value) {
     try {
@@ -43,6 +46,45 @@ class NetWork extends PureComponent {
     } catch (err) {
       return String(value);
     }
+  }
+  copyText(text) {
+    const fallbackCopy = () => {
+      const textarea = document.createElement('textarea');
+      textarea.value = text;
+      textarea.setAttribute('readonly', '');
+      textarea.style.position = 'fixed';
+      textarea.style.top = '-9999px';
+      document.body.appendChild(textarea);
+      textarea.select();
+      let success = false;
+      try {
+        success = document.execCommand('copy');
+      } catch (err) {
+        success = false;
+      }
+      document.body.removeChild(textarea);
+      return success;
+    };
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      return navigator.clipboard.writeText(text).then(() => true, fallbackCopy);
+    }
+    return Promise.resolve(fallbackCopy());
+  }
+  copyCurl(entry, index) {
+    const command = buildCurlCommand(entry);
+    if (!command) return;
+    this.copyText(command).then(success => {
+      if (!success) return;
+      this.setState({
+        copiedIndex: index,
+      });
+      clearTimeout(this.copyTimer);
+      this.copyTimer = setTimeout(() => {
+        this.setState({
+          copiedIndex: null,
+        });
+      }, 1500);
+    });
   }
   formate({ name, value }) {
     if (name === 'delay') {
@@ -69,7 +111,7 @@ class NetWork extends PureComponent {
         value: `${new Date(Number(value))}`,
       };
     }
-    if (name === 'headers') {
+    if (name === 'headers' || name === 'requestHeaders') {
       return {
         name,
         value: <Inspector data={value} style={{ display: 'block' }} />,
@@ -125,7 +167,7 @@ class NetWork extends PureComponent {
   render() {
     const { keywords = {} } = this.props;
     const { network: networkWords } = keywords;
-    const { currentShow, network, loading, tabName } = this.state;
+    const { currentShow, network, loading, tabName, copiedIndex } = this.state;
     const NETWORKTAGS = Array.from(new Set(network.map(tag => tag.type)));
     NETWORKTAGS.unshift('all');
     const networkData = network.filter(net => net.type === tabName || tabName === 'all');
@@ -235,7 +277,18 @@ class NetWork extends PureComponent {
                       </div>
                     </li>
                     {isCurShow && (
-                      <ul className={styles.mdebugNetWorkDataDetail} key={name}>
+                      <Fragment>
+                        {type !== 'websocket' && (
+                          <div className={styles.mdebugNetWorkDetailActions}>
+                            <button
+                              type="button"
+                              className={styles.mdebugCopyCurlBtn}
+                              onClick={() => this.copyCurl(nw, index)}>
+                              {copiedIndex === index ? '已复制' : 'Copy as cURL'}
+                            </button>
+                          </div>
+                        )}
+                        <ul className={styles.mdebugNetWorkDataDetail} key={name}>
                         {type === 'websocket'
                           ? messages
                               .filter(message => {
@@ -280,7 +333,8 @@ class NetWork extends PureComponent {
                                 </div>
                               </li>
                             ))}
-                      </ul>
+                        </ul>
+                      </Fragment>
                     )}
                   </Fragment>
                 );
